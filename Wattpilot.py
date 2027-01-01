@@ -381,7 +381,7 @@ class Wattpilot(object):
         return ret
     def connect(self):
         self._carStateReady = False
-        self._wst = threading.Thread(target=self._wsapp.run_forever)
+        self._wst = threading.Thread(target=self.__run_forever_loop)
         self._wst.daemon = True
         self._wst.start()
         self.__call_event_handler(Event.WP_CONNECT)
@@ -670,14 +670,31 @@ class Wattpilot(object):
         self.__call_event_handler(Event.WS_OPEN, wsapp)
 
     def __on_error(self,wsapp,err):
+        w(self, "Websocket error: {0}".format(err))
         self.__call_event_handler(Event.WS_ERROR, wsapp, err)
 
     def __on_close(self,wsapp,code,msg):
         self._connected=False
-        self.__call_event_handler(Event.WS_CLOSE, wsapp, code, msg)
-        if (self._auto_reconnect):
+        w(self, "Websocket closed (code={0}, msg={1})".format(code, msg))
+        try:
+            self.__call_event_handler(Event.WS_CLOSE, wsapp, code, msg)
+        except Exception:
+            logging.exception("Exception in WS_CLOSE event handler")
+        # Reconnect is handled iteratively by __run_forever_loop (no recursion).
+
+    def __run_forever_loop(self):
+        """Runs the websocket. If auto reconnect is enabled, reconnects iteratively after the
+        reconnect interval, no matter how the connection ended. The loop never dies silently."""
+        while True:
+            try:
+                self._wsapp.run_forever()
+            except Exception:
+                logging.exception("Wattpilot websocket thread raised an exception")
+            self._connected = False
+            if not self._auto_reconnect:
+                break
+            i(self, "Reconnecting to Wattpilot in {0}s".format(self._reconnect_interval))
             sleep(self._reconnect_interval)
-            self._wsapp.run_forever()
 
     def __on_message(self, wsapp, message):
         ## called whenever a message through websocket is received
